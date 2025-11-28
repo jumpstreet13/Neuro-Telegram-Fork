@@ -1875,6 +1875,26 @@ public class ChatActivity extends BaseFragment implements
         }
 
         @Override
+        public CharSequence getNeuroPromptContext() {
+            MessageObject messageObject = getLatestIncomingTextMessage();
+            return messageObject != null ? messageObject.messageText : null;
+        }
+
+        private MessageObject getLatestIncomingTextMessage() {
+            for (int i = messages.size() - 1; i >= 0; i--) {
+                MessageObject messageObject = messages.get(i);
+                if (messageObject == null) {
+                    continue;
+                }
+                if (messageObject.isOutOwner() || TextUtils.isEmpty(messageObject.messageText)) {
+                    continue;
+                }
+                return messageObject;
+            }
+            return null;
+        }
+
+        @Override
         public void onMessageSend(CharSequence message, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars) {
             if (chatListItemAnimator != null) {
                 chatActivityEnterViewAnimateFromTop = chatActivityEnterView.getBackgroundTop();

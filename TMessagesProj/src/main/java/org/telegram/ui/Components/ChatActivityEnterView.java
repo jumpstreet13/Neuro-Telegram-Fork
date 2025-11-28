@@ -8,12 +8,6 @@
 
 package org.telegram.ui.Components;
 
-import static org.telegram.messenger.AndroidUtilities.dp;
-import static org.telegram.messenger.AndroidUtilities.dpf2;
-import static org.telegram.messenger.AndroidUtilities.lerp;
-import static org.telegram.messenger.LocaleController.getString;
-import static org.telegram.ui.LaunchActivity.getLastFragment;
-
 import android.Manifest;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
@@ -90,28 +84,10 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
-import androidx.annotation.Keep;
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-import androidx.collection.LongSparseArray;
-import androidx.core.content.ContextCompat;
-import androidx.core.graphics.ColorUtils;
-import androidx.core.math.MathUtils;
-import androidx.core.os.BuildCompat;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
-import androidx.core.view.inputmethod.EditorInfoCompat;
-import androidx.core.view.inputmethod.InputConnectionCompat;
-import androidx.core.view.inputmethod.InputContentInfoCompat;
-import androidx.customview.widget.ExploreByTouchHelper;
-import androidx.dynamicanimation.animation.DynamicAnimation;
-import androidx.dynamicanimation.animation.SpringAnimation;
-import androidx.dynamicanimation.animation.SpringForce;
-import androidx.interpolator.view.animation.FastOutSlowInInterpolator;
-import androidx.recyclerview.widget.ChatListItemAnimator;
-import androidx.recyclerview.widget.LinearLayoutManager;
-
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.AnimationNotificationsLocker;
@@ -194,9 +170,16 @@ import org.telegram.ui.bots.BotWebViewSheet;
 import org.telegram.ui.bots.ChatActivityBotWebViewButton;
 import org.telegram.ui.bots.WebViewRequestProps;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashMap;
@@ -204,16 +187,43 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 
+import androidx.annotation.Keep;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.collection.LongSparseArray;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
+import androidx.core.math.MathUtils;
+import androidx.core.os.BuildCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.core.view.inputmethod.EditorInfoCompat;
+import androidx.core.view.inputmethod.InputConnectionCompat;
+import androidx.core.view.inputmethod.InputContentInfoCompat;
+import androidx.customview.widget.ExploreByTouchHelper;
+import androidx.dynamicanimation.animation.DynamicAnimation;
+import androidx.dynamicanimation.animation.SpringAnimation;
+import androidx.dynamicanimation.animation.SpringForce;
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator;
+import androidx.recyclerview.widget.ChatListItemAnimator;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 
+import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.AndroidUtilities.dpf2;
+import static org.telegram.messenger.AndroidUtilities.lerp;
+import static org.telegram.messenger.LocaleController.getString;
+import static org.telegram.ui.LaunchActivity.getLastFragment;
+
 public class ChatActivityEnterView extends FrameLayout implements
-    NotificationCenter.NotificationCenterDelegate,
-    SizeNotifierFrameLayout.SizeNotifierFrameLayoutDelegate,
-    StickersAlert.StickersAlertDelegate,
-    SuggestEmojiView.AnchorViewDelegate,
-    FactorAnimator.Target
-{
+        NotificationCenter.NotificationCenterDelegate,
+        SizeNotifierFrameLayout.SizeNotifierFrameLayoutDelegate,
+        StickersAlert.StickersAlertDelegate,
+        SuggestEmojiView.AnchorViewDelegate,
+        FactorAnimator.Target {
+
+    private static final String DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
 
     private int commonInputType;
     private boolean stickersEnabled;
@@ -265,11 +275,20 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     public interface ChatActivityEnterViewDelegate {
 
-        default void onEditTextScroll() {};
-        
-        default void onContextMenuOpen() {};
+        default void onEditTextScroll() {
+        }
 
-        default void onContextMenuClose() {};
+        ;
+
+        default void onContextMenuOpen() {
+        }
+
+        ;
+
+        default void onContextMenuClose() {
+        }
+
+        ;
 
         void onMessageSend(CharSequence message, boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars);
 
@@ -293,7 +312,10 @@ public class ChatActivityEnterView extends FrameLayout implements
 
         void didPressAttachButton();
 
-        default void didPressSuggestionButton() {};
+        default void didPressSuggestionButton() {
+        }
+
+        ;
 
         void needStartRecordVideo(int state, boolean notify, int scheduleDate, int scheduleRepeatPeriod, int ttl, long effectId, long stars);
 
@@ -386,6 +408,10 @@ public class ChatActivityEnterView extends FrameLayout implements
         }
 
         default ChatActivity.ReplyQuote getReplyQuote() {
+            return null;
+        }
+
+        default CharSequence getNeuroPromptContext() {
             return null;
         }
 
@@ -604,6 +630,8 @@ public class ChatActivityEnterView extends FrameLayout implements
     private LinearLayout attachLayout;
     private ImageView attachButton;
     private ImageView suggestButton;
+    private TextView neuroButton;
+    private boolean neuroRequestInProgress;
     @Nullable
     private ImageView botButton;
     @Nullable
@@ -1289,8 +1317,8 @@ public class ChatActivityEnterView extends FrameLayout implements
 //                h += tooltipLayout.getHeight() - tooltipLayout.getLineBottom(0);
 //            }
             super.onMeasure(
-                widthMeasureSpec,
-                MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
+                    widthMeasureSpec,
+                    MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
             );
         }
 
@@ -1341,7 +1369,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 lockY = dp(60) + multilinTooltipOffset + dpf2(30) * (1.0f - sc) - yAdd + dpf2(14f) * moveProgress;
 
                 lockMiddleY = lockY + lockSize / 2f - dpf2(8) + dpf2(2);
-                lockTopY =    lockY + lockSize / 2f - dpf2(16) + dpf2(2);
+                lockTopY = lockY + lockSize / 2f - dpf2(16) + dpf2(2);
                 float snapRotateBackProgress = moveProgress > 0.4f ? 1f : moveProgress / 0.4f;
 
                 lockRotation = 9 * (1f - moveProgress) * (1f - snapAnimationProgress) - 15 * snapAnimationProgress * (1f - snapRotateBackProgress);
@@ -1351,7 +1379,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 lockSize = dp(36) + (int) (dp(14) * moveProgress);
                 lockY = dp(60) + multilinTooltipOffset + (int) (dp(30) * (1.0f - sc)) - (int) yAdd + (moveProgress) * idleProgress * -dp(8);
                 lockMiddleY = lockY + lockSize / 2f - dpf2(8) + dpf2(2) + dpf2(2) * moveProgress;
-                lockTopY =    lockY + lockSize / 2f - dpf2(16) + dpf2(2) + dpf2(2) * moveProgress;
+                lockTopY = lockY + lockSize / 2f - dpf2(16) + dpf2(2) + dpf2(2) * moveProgress;
                 lockRotation = 9 * (1f - moveProgress);
                 snapAnimationProgress = 0;
             }
@@ -1474,9 +1502,9 @@ public class ChatActivityEnterView extends FrameLayout implements
 
             float maxTranslationDy = dpf2(72);
             float dy = (
-                maxTranslationDy * translation
-                + dpf2(24) * (progressToSeekbarStep1) * (1f - translation)
-                + maxTranslationDy * (1f - slideToCancelLockProgress)
+                    maxTranslationDy * translation
+                            + dpf2(24) * (progressToSeekbarStep1) * (1f - translation)
+                            + maxTranslationDy * (1f - slideToCancelLockProgress)
             );
             if (dy > maxTranslationDy) {
                 dy = maxTranslationDy;
@@ -1486,7 +1514,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
             rectF.set(cx - dpf2(18), lockY + dy, cx + dpf2(18), lockY + dy + lockSize);
 
-            if (lockBackgroundDrawable != null){
+            if (lockBackgroundDrawable != null) {
                 lockBackgroundDrawable.setBounds(
                         (int) (rectF.left - dpf2(3)), (int) (rectF.top - dpf2(3)),
                         (int) (rectF.right + dpf2(3)), (int) (rectF.bottom + dpf2(3))
@@ -1510,10 +1538,10 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
 
             rectF.set(
-                cx - dpf2(6) - dpf2(2) * (1f - transformToPauseProgress),
-                lockMiddleY + dy - dpf2(2) * (1f - transformToPauseProgress),
-                cx + dp(6) + dpf2(2) * (1f - transformToPauseProgress),
-                lockMiddleY + dy + dp(12) + dpf2(2) * (1f - transformToPauseProgress)
+                    cx - dpf2(6) - dpf2(2) * (1f - transformToPauseProgress),
+                    lockMiddleY + dy - dpf2(2) * (1f - transformToPauseProgress),
+                    cx + dp(6) + dpf2(2) * (1f - transformToPauseProgress),
+                    lockMiddleY + dy + dp(12) + dpf2(2) * (1f - transformToPauseProgress)
             );
             float lockBottom = rectF.bottom;
             float locCx = rectF.centerX();
@@ -1573,10 +1601,10 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (resumeDrawable != null) {
                 final float _s = 0.9285f;
                 AndroidUtilities.rectTmp2.set(
-                    (int) (rectF.centerX() - resumeDrawable.getIntrinsicWidth() / 2 * _s),
-                    (int) (rectF.centerY() - resumeDrawable.getIntrinsicHeight() / 2 * _s),
-                    (int) (rectF.centerX() + resumeDrawable.getIntrinsicWidth() / 2 * _s),
-                    (int) (rectF.centerY() + resumeDrawable.getIntrinsicHeight() / 2 * _s)
+                        (int) (rectF.centerX() - resumeDrawable.getIntrinsicWidth() / 2 * _s),
+                        (int) (rectF.centerY() - resumeDrawable.getIntrinsicHeight() / 2 * _s),
+                        (int) (rectF.centerX() + resumeDrawable.getIntrinsicWidth() / 2 * _s),
+                        (int) (rectF.centerY() + resumeDrawable.getIntrinsicHeight() / 2 * _s)
                 );
                 resumeDrawable.setBounds(AndroidUtilities.rectTmp2);
                 resumeDrawable.setAlpha((int) (0xFF * transformToResume));
@@ -1595,7 +1623,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (onceVisible) {
                 final float onceOffset = dpf2(12);
                 rectF.set(
-                    rectF.left, rectF.top - dpf2(36) - onceOffset, rectF.right, rectF.top - onceOffset
+                        rectF.left, rectF.top - dpf2(36) - onceOffset, rectF.right, rectF.top - onceOffset
                 );
                 if (onceHint != null) {
                     onceHint.setJointPx(0, rectF.centerY());
@@ -1608,8 +1636,8 @@ public class ChatActivityEnterView extends FrameLayout implements
 
                 if (periodBackgroundDrawable != null) {
                     periodBackgroundDrawable.setBounds(
-                        (int) (rectF.left - dpf2(3)), (int) (rectF.top - dpf2(3)),
-                        (int) (rectF.right + dpf2(3)), (int) (rectF.bottom + dpf2(3))
+                            (int) (rectF.left - dpf2(3)), (int) (rectF.top - dpf2(3)),
+                            (int) (rectF.right + dpf2(3)), (int) (rectF.bottom + dpf2(3))
                     );
                     periodBackgroundDrawable.draw(canvas);
                 } else {
@@ -1666,9 +1694,9 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
 
             periodDrawable.updateColors(
-                getThemedColor(useGlassDesign ? Theme.key_glass_defaultIcon : Theme.key_chat_messagePanelVoiceLock),
-                getThemedColor(Theme.key_chat_messagePanelVoiceBackground),
-                0xFFFFFFFF
+                    getThemedColor(useGlassDesign ? Theme.key_glass_defaultIcon : Theme.key_chat_messagePanelVoiceLock),
+                    getThemedColor(Theme.key_chat_messagePanelVoiceBackground),
+                    0xFFFFFFFF
             );
 
             tooltipPaint.setColor(getThemedColor(Theme.key_chat_gifSaveHintText));
@@ -1740,14 +1768,14 @@ public class ChatActivityEnterView extends FrameLayout implements
                             };
                             if (MessagesController.getGlobalMainSettings().getBoolean("trimvoicehint", true)) {
                                 new AlertDialog.Builder(getContext(), resourcesProvider)
-                                    .setTitle(getString(R.string.RecordingTrimTitle))
-                                    .setMessage(getString(R.string.RecordingTrimText))
-                                    .setPositiveButton(getString(R.string.OK), (di, w) -> {
-                                        trim.run();
-                                        MessagesController.getGlobalMainSettings().edit().putBoolean("trimvoicehint", false).apply();
-                                    })
-                                    .setNegativeButton(getString(R.string.Cancel), null)
-                                    .show();
+                                        .setTitle(getString(R.string.RecordingTrimTitle))
+                                        .setMessage(getString(R.string.RecordingTrimText))
+                                        .setPositiveButton(getString(R.string.OK), (di, w) -> {
+                                            trim.run();
+                                            MessagesController.getGlobalMainSettings().edit().putBoolean("trimvoicehint", false).apply();
+                                        })
+                                        .setNegativeButton(getString(R.string.Cancel), null)
+                                        .show();
                             } else {
                                 trim.run();
                             }
@@ -1880,6 +1908,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     public float getLockAnimatedTranslation() {
         return lockAnimatedTranslation;
     }
+
     @Keep
     public void setLockAnimatedTranslation(float value) {
         lockAnimatedTranslation = value;
@@ -2732,6 +2761,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 delegate.didPressAttachButton();
             });
             attachButton.setContentDescription(getString("AccDescrAttachButton", R.string.AccDescrAttachButton));
+            createNeuroButton();
             updateFieldRight(1);
         }
 
@@ -3298,6 +3328,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private long paidMessagesPrice;
+
     public void updateSendButtonPaid() {
         long paidMessagesPrice = getStarsPrice();
         if (paidMessagesPrice > 0) {
@@ -3451,8 +3482,8 @@ public class ChatActivityEnterView extends FrameLayout implements
                 edit.putBoolean("show_gift_for_" + parentFragment.getDialogId(), false);
             }
             if (
-                MessagesController.getInstance(currentAccount).giftAttachMenuIcon &&
-                MessagesController.getInstance(currentAccount).giftTextFieldIcon
+                    MessagesController.getInstance(currentAccount).giftAttachMenuIcon &&
+                            MessagesController.getInstance(currentAccount).giftTextFieldIcon
             ) {
                 edit.putBoolean("show_gift_for_" + parentFragment.getDialogId(), false);
             }
@@ -3505,8 +3536,39 @@ public class ChatActivityEnterView extends FrameLayout implements
         suggestButton.setContentDescription(getString("AccDescrAttachButton", R.string.AccDescrAttachButton));
     }
 
+    private void createNeuroButton() {
+        if (neuroButton != null || attachLayout == null) {
+            return;
+        }
+        neuroButton = new TextView(getContext());
+        neuroButton.setSingleLine(true);
+        neuroButton.setEllipsize(TextUtils.TruncateAt.END);
+        neuroButton.setGravity(Gravity.CENTER);
+        neuroButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        neuroButton.setTypeface(AndroidUtilities.bold());
+        neuroButton.setPadding(dp(16), 0, dp(16), 0);
+        neuroButton.setText(getString(R.string.NeuroButton));
+        neuroButton.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteValueText));
+        neuroButton.setBackground(Theme.createSimpleSelectorRoundRectDrawable(
+                dp(16),
+                getThemedColor(Theme.key_featuredStickers_addButton),
+                getThemedColor(Theme.key_featuredStickers_addButtonPressed)
+        ));
+        LinearLayout.LayoutParams lp = LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, DEFAULT_HEIGHT);
+        lp.leftMargin = dp(6);
+        attachLayout.addView(neuroButton, lp);
+        neuroButton.setOnClickListener(v -> {
+            if (adjustPanLayoutHelper != null && adjustPanLayoutHelper.animationInProgress() || attachLayoutPaddingAlpha == 0f) {
+                return;
+            }
+            requestNeuroSuggestion();
+        });
+        neuroButton.setContentDescription(getString(R.string.NeuroButton));
+    }
+
     private boolean suggestButtonVisible;
     private ValueAnimator suggestButtonAppear;
+
     public void setSuggestionButtonVisible(boolean visible, boolean animated) {
         if (suggestButtonVisible == visible && animated) return;
         if (suggestButton == null) {
@@ -3563,6 +3625,170 @@ public class ChatActivityEnterView extends FrameLayout implements
         if (changed) {
             checkSendButton(true);
         }
+    }
+
+    private void requestNeuroSuggestion() {
+        if (neuroRequestInProgress) {
+            return;
+        }
+        if (TextUtils.isEmpty(BuildVars.DEEPSEEK_API_KEY)) {
+            showNeuroToast(getString(R.string.NeuroApiKeyMissing));
+            return;
+        }
+        final String contextText = resolveNeuroPromptText();
+        if (TextUtils.isEmpty(contextText)) {
+            showNeuroToast(getString(R.string.NeuroNoContext));
+            return;
+        }
+        final String prompt = LocaleController.formatString(R.string.NeuroPromptTemplate, contextText);
+        neuroRequestInProgress = true;
+        updateNeuroButtonLoading(true);
+        Utilities.globalQueue.postRunnable(() -> {
+            String suggestion = null;
+            String error = null;
+            try {
+                suggestion = performDeepSeekRequest(prompt);
+            } catch (Exception e) {
+                FileLog.e(e);
+                error = e.getLocalizedMessage();
+            }
+            final String finalSuggestion = suggestion;
+            final String finalError = error;
+            AndroidUtilities.runOnUIThread(() -> {
+                neuroRequestInProgress = false;
+                updateNeuroButtonLoading(false);
+                if (!TextUtils.isEmpty(finalSuggestion)) {
+                    pasteNeuroSuggestion(finalSuggestion);
+                } else {
+                    showNeuroToast(TextUtils.isEmpty(finalError) ? getString(R.string.NeuroSuggestionError) : finalError);
+                }
+            });
+        });
+    }
+
+    private void updateNeuroButtonLoading(boolean loading) {
+        if (neuroButton == null) {
+            return;
+        }
+        neuroButton.setEnabled(!loading);
+        neuroButton.setAlpha(loading ? 0.6f : 1f);
+        neuroButton.setText(loading ? getString(R.string.Loading) : getString(R.string.NeuroButton));
+    }
+
+    private void showNeuroToast(CharSequence text) {
+        if (TextUtils.isEmpty(text)) {
+            text = getString(R.string.NeuroSuggestionError);
+        }
+        Toast.makeText(getContext(), text, Toast.LENGTH_SHORT).show();
+    }
+
+    private String resolveNeuroPromptText() {
+        CharSequence contextText = null;
+        if (replyingMessageObject != null && !TextUtils.isEmpty(replyingMessageObject.messageText)) {
+            contextText = replyingMessageObject.messageText;
+        } else if (messageEditText != null && !TextUtils.isEmpty(messageEditText.getText())) {
+            contextText = messageEditText.getText();
+        } else if (delegate != null) {
+            contextText = delegate.getNeuroPromptContext();
+        }
+        return contextText != null ? contextText.toString().trim() : null;
+    }
+
+    private void pasteNeuroSuggestion(String suggestion) {
+        String trimmed = suggestion != null ? suggestion.trim() : null;
+        if (!TextUtils.isEmpty(trimmed)) {
+            setFieldText(trimmed, false);
+            if (messageEditText != null) {
+                messageEditText.setSelection(messageEditText.length());
+                messageEditText.requestFocus();
+            }
+        } else {
+            showNeuroToast(getString(R.string.NeuroSuggestionEmpty));
+        }
+    }
+
+    private String performDeepSeekRequest(String prompt) throws Exception {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(DEEPSEEK_ENDPOINT).openConnection();
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(30000);
+            connection.setRequestMethod("POST");
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("Authorization", "Bearer " + BuildVars.DEEPSEEK_API_KEY);
+            connection.setDoOutput(true);
+            JSONObject payload = new JSONObject();
+            payload.put("model", "deepseek-chat");
+            JSONArray messages = new JSONArray();
+            JSONObject systemMessage = new JSONObject();
+            systemMessage.put("role", "system");
+            systemMessage.put("content", getString(R.string.NeuroSystemPrompt));
+            messages.put(systemMessage);
+            JSONObject userMessage = new JSONObject();
+            userMessage.put("role", "user");
+            userMessage.put("content", prompt);
+            messages.put(userMessage);
+            payload.put("messages", messages);
+            payload.put("stream", false);
+            payload.put("temperature", 0.7);
+            byte[] data = payload.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream outputStream = connection.getOutputStream()) {
+                outputStream.write(data);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            int responseCode = connection.getResponseCode();
+            InputStream stream = responseCode >= 200 && responseCode < 300 ? connection.getInputStream() : connection.getErrorStream();
+            String body = readStream(stream);
+            if (responseCode >= 200 && responseCode < 300) {
+                return parseDeepSeekResponse(body);
+            } else {
+                throw new IOException("HTTP " + responseCode + ": " + body);
+            }
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private String readStream(InputStream inputStream) throws IOException {
+        if (inputStream == null) {
+            return "";
+        }
+        BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
+        StringBuilder builder = new StringBuilder();
+        char[] buffer = new char[2048];
+        int len;
+        while ((len = reader.read(buffer)) != -1) {
+            builder.append(buffer, 0, len);
+        }
+        reader.close();
+        return builder.toString();
+    }
+
+    private String parseDeepSeekResponse(String body) throws Exception {
+        if (TextUtils.isEmpty(body)) {
+            return null;
+        }
+        JSONObject root = new JSONObject(body);
+        JSONArray choices = root.optJSONArray("choices");
+        if (choices == null || choices.length() == 0) {
+            return null;
+        }
+        JSONObject choice = choices.optJSONObject(0);
+        if (choice == null) {
+            return null;
+        }
+        JSONObject message = choice.optJSONObject("message");
+        String result = null;
+        if (message != null) {
+            result = message.optString("content", null);
+        }
+        if (TextUtils.isEmpty(result)) {
+            result = choice.optString("text", null);
+        }
+        return result != null ? result.trim() : null;
     }
 
     private void createBotButton() {
@@ -3956,15 +4182,15 @@ public class ChatActivityEnterView extends FrameLayout implements
                         float translationStiffness = 700f;
                         senderSelectPopupWindow.startDismissAnimation(
                                 isLiveComment ? null :
-                                new SpringAnimation(senderSelectView, DynamicAnimation.SCALE_X)
-                                        .setSpring(new SpringForce(0.5f)
-                                                .setStiffness(SenderSelectPopup.SPRING_STIFFNESS)
-                                                .setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY)),
+                                        new SpringAnimation(senderSelectView, DynamicAnimation.SCALE_X)
+                                                .setSpring(new SpringForce(0.5f)
+                                                        .setStiffness(SenderSelectPopup.SPRING_STIFFNESS)
+                                                        .setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY)),
                                 isLiveComment ? null :
-                                new SpringAnimation(senderSelectView, DynamicAnimation.SCALE_Y)
-                                        .setSpring(new SpringForce(0.5f)
-                                                .setStiffness(SenderSelectPopup.SPRING_STIFFNESS)
-                                                .setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY)),
+                                        new SpringAnimation(senderSelectView, DynamicAnimation.SCALE_Y)
+                                                .setSpring(new SpringForce(0.5f)
+                                                        .setStiffness(SenderSelectPopup.SPRING_STIFFNESS)
+                                                        .setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY)),
                                 new SpringAnimation(senderSelectView, DynamicAnimation.ALPHA)
                                         .setSpring(new SpringForce(0f)
                                                 .setStiffness(SenderSelectPopup.SPRING_STIFFNESS)
@@ -4129,7 +4355,8 @@ public class ChatActivityEnterView extends FrameLayout implements
             botCommandsMenuButton.setOpened(open);
             try {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-            } catch (Exception ignore) {}
+            } catch (Exception ignore) {
+            }
             if (hasBotWebView()) {
                 if (open) {
                     if (emojiViewVisible || botKeyboardViewVisible) {
@@ -4232,16 +4459,16 @@ public class ChatActivityEnterView extends FrameLayout implements
                 return;
             }
 //            if (AndroidUtilities.isTablet() || true) {
-                BotWebViewSheet webViewSheet = new BotWebViewSheet(getContext(), resourcesProvider);
-                webViewSheet.setDefaultFullsize(false);
-                webViewSheet.setNeedsContext(true);
-                webViewSheet.setParentActivity(parentActivity);
-                webViewSheet.requestWebView(parentFragment, props);
-                webViewSheet.show();
+            BotWebViewSheet webViewSheet = new BotWebViewSheet(getContext(), resourcesProvider);
+            webViewSheet.setDefaultFullsize(false);
+            webViewSheet.setNeedsContext(true);
+            webViewSheet.setParentActivity(parentActivity);
+            webViewSheet.requestWebView(parentFragment, props);
+            webViewSheet.show();
 
-                if (botCommandsMenuButton != null) {
-                    botCommandsMenuButton.setOpened(false);
-                }
+            if (botCommandsMenuButton != null) {
+                botCommandsMenuButton.setOpened(false);
+            }
 //            } else {
 //                if (parentFragment != null && parentFragment.getParentActivity() != null) {
 //                    BotWebViewAttachedSheet sheet = parentFragment.createBotViewer();
@@ -4265,7 +4492,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 onRequestWebView.run();
                 SharedPrefsHelper.setWebViewConfirmShown(currentAccount, dialog_id, true);
             }, () -> {
-                if (botCommandsMenuButton != null && !SharedPrefsHelper.isWebViewConfirmShown(currentAccount, dialog_id))  {
+                if (botCommandsMenuButton != null && !SharedPrefsHelper.isWebViewConfirmShown(currentAccount, dialog_id)) {
                     botCommandsMenuButton.setOpened(false);
                 }
             });
@@ -4325,7 +4552,8 @@ public class ChatActivityEnterView extends FrameLayout implements
         AnimatorSet animatorSet = new AnimatorSet();
         try {
             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
 
         ObjectAnimator translate = ObjectAnimator.ofFloat(this, "lockAnimatedTranslation", startTranslation);
         translate.setStartDelay(100);
@@ -4382,6 +4610,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     Paint backgroundPaint = new Paint();
     private float composeShadowAlpha = 1f;
     private Rect blurBounds = new Rect();
+
     @Override
     protected void onDraw(Canvas canvas) {
         drawBackground(canvas, true);
@@ -4431,7 +4660,8 @@ public class ChatActivityEnterView extends FrameLayout implements
         if (messageSendPreview != null) {
             messageSendPreview.dismiss(dismissSendPreviewSent);
             messageSendPreview = null;
-        };
+        }
+        ;
     };
 
     @Override
@@ -4440,6 +4670,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private ActionBarMenuSubItem actionScheduleButton;
+
     private boolean onSendLongClick(View view) {
         if (isInScheduleMode() || parentFragment != null && parentFragment.getChatMode() == ChatActivity.MODE_QUICK_REPLIES) {
             return false;
@@ -4572,7 +4803,8 @@ public class ChatActivityEnterView extends FrameLayout implements
             sendButton.invalidate();
             try {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-            } catch (Exception ignore) {}
+            } catch (Exception ignore) {
+            }
 
             return true;
         }
@@ -4622,7 +4854,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             message.out = true;
             message.peer_id = MessagesController.getInstance(currentAccount).getPeer(dialog_id);
             message.from_id = MessagesController.getInstance(currentAccount).getPeer(UserConfig.getInstance(currentAccount).getClientUserId());
-            CharSequence[] text = new CharSequence[]{ new SpannableStringBuilder(messageEditText == null ? "" : messageEditText.getTextToUse()) };
+            CharSequence[] text = new CharSequence[]{new SpannableStringBuilder(messageEditText == null ? "" : messageEditText.getTextToUse())};
             MessageObject.addLinks(true, text[0]);
             message.entities.addAll(MediaDataController.getInstance(currentAccount).getEntities(text, true));
             message.message = text[0].toString();
@@ -4799,7 +5031,8 @@ public class ChatActivityEnterView extends FrameLayout implements
 
         try {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-        } catch (Exception ignore) {}
+        } catch (Exception ignore) {
+        }
 
         return false;
     }
@@ -5193,6 +5426,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             PhotoViewer.getInstance().setParentActivity(parentFragment, resourcesProvider);
             PhotoViewer.getInstance().openPhotoForSelect(entries, 0, 2, false, new PhotoViewer.EmptyPhotoViewerProvider() {
                 boolean sending;
+
                 @Override
                 public void sendButtonPressed(int index, VideoEditedInfo videoEditedInfo, boolean notify, int scheduleDate, int scheduleRepeatPeriod, boolean forceDocument) {
                     if (replyingQuote != null && parentFragment != null && replyingQuote.outdated) {
@@ -5291,6 +5525,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
             float touchX, touchY;
             boolean clickMaybe;
+
             @Override
             public boolean onTouchEvent(MotionEvent event) {
                 if (botCommandsMenuIsShowing()) {
@@ -5605,7 +5840,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 if (editingCaption && !captionLimitBulletinShown && !MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && !UserConfig.getInstance(currentAccount).isPremium() && codePointCount > MessagesController.getInstance(currentAccount).captionLengthLimitDefault && codePointCount < MessagesController.getInstance(currentAccount).captionLengthLimitPremium) {
                     captionLimitBulletinShown = true;
                     if (heightShouldBeChanged) {
-                        AndroidUtilities.runOnUIThread(()->showCaptionLimitBulletin(), 300);
+                        AndroidUtilities.runOnUIThread(() -> showCaptionLimitBulletin(), 300);
                     } else {
                         showCaptionLimitBulletin();
                     }
@@ -5950,6 +6185,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     public static final int DEFAULT_HEIGHT = 44;
 
     private boolean resizeForTopViewLastShow;
+
     private void resizeForTopView(boolean show) {
         if (resizeForTopViewLastShow == show) {
             return;
@@ -6035,7 +6271,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         sendVoiceEnabled = true;
 
         if (chat != null) {
-            audioVideoButtonContainer.setAlpha(ChatObject.canSendVoice(chat) || (ChatObject.canSendRoundVideo(chat) && hasRecordVideo)? 1.0f : 0.5f);
+            audioVideoButtonContainer.setAlpha(ChatObject.canSendVoice(chat) || (ChatObject.canSendRoundVideo(chat) && hasRecordVideo) ? 1.0f : 0.5f);
 
             stickersEnabled = ChatObject.canSendStickers(chat);
             sendPlainEnabled = ChatObject.canSendPlain(chat);
@@ -6078,7 +6314,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     @Override
     protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (senderSelectPopupWindow != null){
+        if (senderSelectPopupWindow != null) {
             senderSelectPopupWindow.setPauseNotifications(false);
             senderSelectPopupWindow.dismiss();
         }
@@ -6265,6 +6501,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public final ColoredImageSpan[] spans = new ColoredImageSpan[1];
+
     public void updateFieldHint(boolean animated) {
         if (messageEditText == null) {
             return;
@@ -6304,8 +6541,8 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
         } else if (isPostSuggestions) {
             final CharSequence hint = paidMessagesStarsPrice > 0 ?
-                StarsIntroActivity.replaceStars(LocaleController.formatString(R.string.SuggestPostForStars, LocaleController.formatNumber((int) paidMessagesStarsPrice, ','), spans)):
-                LocaleController.formatString(R.string.SuggestPostForFree);
+                    StarsIntroActivity.replaceStars(LocaleController.formatString(R.string.SuggestPostForStars, LocaleController.formatNumber((int) paidMessagesStarsPrice, ','), spans)) :
+                    LocaleController.formatString(R.string.SuggestPostForFree);
             messageEditText.setHintText(hint);
             if (spans[0] != null) {
                 spans[0].spaceScaleX = 0.9f;
@@ -6698,6 +6935,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private boolean premiumEmojiBulletin = true;
+
     protected boolean sendMessageInternal(boolean notify, int scheduleDate, int scheduleRepeatPeriod, long payStars, boolean allowConfirm) {
         final Runnable send = () -> {
             if (slowModeTimer == Integer.MAX_VALUE && !isInScheduleMode()) {
@@ -6962,18 +7200,18 @@ public class ChatActivityEnterView extends FrameLayout implements
 
                         if (emoji == null || !MessageObject.isFreeEmoji(emoji)) {
                             BulletinFactory.of(parentFragment)
-                                .createEmojiBulletin(
-                                    emoji,
-                                    AndroidUtilities.replaceTags(getString("UnlockPremiumEmojiHint", R.string.UnlockPremiumEmojiHint)),
-                                    getString("PremiumMore", R.string.PremiumMore),
-                                    () -> {
-                                        if (parentFragment != null) {
-                                            new PremiumFeatureBottomSheet(parentFragment, PremiumPreviewFragment.PREMIUM_FEATURE_ANIMATED_EMOJI, false).show();
-                                        } else if (parentFragment.getContext() instanceof LaunchActivity) {
-                                            ((LaunchActivity) parentFragment.getContext()).presentFragment(new PremiumPreviewFragment(null));
-                                        }
-                                    }
-                                ).show();
+                                    .createEmojiBulletin(
+                                            emoji,
+                                            AndroidUtilities.replaceTags(getString("UnlockPremiumEmojiHint", R.string.UnlockPremiumEmojiHint)),
+                                            getString("PremiumMore", R.string.PremiumMore),
+                                            () -> {
+                                                if (parentFragment != null) {
+                                                    new PremiumFeatureBottomSheet(parentFragment, PremiumPreviewFragment.PREMIUM_FEATURE_ANIMATED_EMOJI, false).show();
+                                                } else if (parentFragment.getContext() instanceof LaunchActivity) {
+                                                    ((LaunchActivity) parentFragment.getContext()).presentFragment(new PremiumPreviewFragment(null));
+                                                }
+                                            }
+                                    ).show();
                             return true;
                         }
                     }
@@ -7062,7 +7300,7 @@ public class ChatActivityEnterView extends FrameLayout implements
 
         if (editingMessageObject.needResendWhenEdit() && !ChatObject.canManageMonoForum(currentAccount, editingMessageObject.getDialogId())) {
             final MessageSuggestionParams params = parentFragment != null && parentFragment.messageSuggestionParams != null ?
-                parentFragment.messageSuggestionParams : MessageSuggestionParams.of(editingMessageObject.messageOwner.suggested_post);
+                    parentFragment.messageSuggestionParams : MessageSuggestionParams.of(editingMessageObject.messageOwner.suggested_post);
 
             if (!StarsController.isEnoughAmount(currentAccount, params.amount)) {
                 if (parentFragment != null) {
@@ -7078,7 +7316,8 @@ public class ChatActivityEnterView extends FrameLayout implements
                 AndroidUtilities.shakeViewSpring(captionLimitView, 3.5f);
                 try {
                     captionLimitView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
 
             if (!MessagesController.getInstance(currentAccount).premiumFeaturesBlocked() && MessagesController.getInstance(currentAccount).captionLengthLimitPremium > codePointCount) {
@@ -7116,7 +7355,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             editingMessageObject.editingMessageSearchWebPage = messageWebPageSearch;
             if (parentFragment != null && parentFragment.getCurrentChat() != null && (editingMessageObject.type == MessageObject.TYPE_TEXT || editingMessageObject.type == MessageObject.TYPE_EMOJIS) && !ChatObject.canSendEmbed(parentFragment.getCurrentChat())) {
                 editingMessageObject.editingMessageSearchWebPage = false;
-                editingMessageObject.messageOwner.flags &=~ 512;
+                editingMessageObject.messageOwner.flags &= ~512;
                 editingMessageObject.messageOwner.media = null;
             } else if (parentFragment != null && parentFragment.messagePreviewParams != null) {
                 if (parentFragment.foundWebPage instanceof TLRPC.TL_webPagePending) {
@@ -7153,8 +7392,8 @@ public class ChatActivityEnterView extends FrameLayout implements
 
             if (editingMessageObject.needResendWhenEdit()) {
                 SendMessagesHelper.SendMessageParams sendMessageParams = SendMessagesHelper.SendMessageParams.of(
-                    editingMessageObject.editingMessage.toString(),
-                    editingMessageObject.getDialogId()
+                        editingMessageObject.editingMessage.toString(),
+                        editingMessageObject.getDialogId()
                 );
 
                 sendMessageParams.suggestionParams = parentFragment != null && parentFragment.messageSuggestionParams != null ?
@@ -7246,7 +7485,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 if (!hasOnlyEmoji) {
                     part = AndroidUtilities.getTrimmedString(part);
                 }
-                CharSequence[] message = new CharSequence[]{ part };
+                CharSequence[] message = new CharSequence[]{part};
                 ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(currentAccount).getEntities(message, supportsNewEntities);
                 MessageObject.SendAnimationData sendAnimationData = null;
 
@@ -7881,10 +8120,10 @@ public class ChatActivityEnterView extends FrameLayout implements
                 }
             }
         } else if (
-            getSendButtonInternal().getVisibility() == VISIBLE ||
-            cancelBotButton.getVisibility() == VISIBLE ||
-            expandStickersButton != null && expandStickersButton.getVisibility() == VISIBLE ||
-            slowModeButton.getVisibility() == VISIBLE
+                getSendButtonInternal().getVisibility() == VISIBLE ||
+                        cancelBotButton.getVisibility() == VISIBLE ||
+                        expandStickersButton != null && expandStickersButton.getVisibility() == VISIBLE ||
+                        slowModeButton.getVisibility() == VISIBLE
         ) {
             if (animated) {
                 if (runningAnimationType == 2) {
@@ -8086,6 +8325,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private int lastAttachVisible;
+
     private void updateFieldRight(int attachVisible) {
         lastAttachVisible = attachVisible;
         if (messageEditText == null || (editingMessageObject != null && !editingMessageObject.needResendWhenEdit())) {
@@ -8140,6 +8380,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private int lastRecordState;
+
     protected void updateRecordInterface(int recordState, boolean animated) {
         if (moveToSendStateRunnable != null) {
             AndroidUtilities.cancelRunOnUIThread(moveToSendStateRunnable);
@@ -8679,7 +8920,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                         videoTimelineView.setAlpha(0);
                         videoAdditionalAnimations.playTogether(
 //                            ObjectAnimator.ofFloat(recordedAudioTimeTextView, View.ALPHA, 1),
-                            ObjectAnimator.ofFloat(videoTimelineView, View.ALPHA, 1)
+                                ObjectAnimator.ofFloat(videoTimelineView, View.ALPHA, 1)
                         );
                         videoAdditionalAnimations.setDuration(150);
                         videoAdditionalAnimations.setStartDelay(430);
@@ -9173,7 +9414,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             }
         };
         if (applyCaption) {
-            CharSequence[] text = new CharSequence[] { messageEditText == null ? "" : messageEditText.getTextToUse() };
+            CharSequence[] text = new CharSequence[]{messageEditText == null ? "" : messageEditText.getTextToUse()};
             ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(currentAccount).getEntities(text, true);
             String message = text[0].toString();
             CharSequence cs = new SpannableStringBuilder(message);
@@ -9216,8 +9457,10 @@ public class ChatActivityEnterView extends FrameLayout implements
             doneButton.setOnLongClickListener(v -> {
                 if (messageObject.isMediaEmpty()) return false;
                 if (messageEditText == null || TextUtils.isEmpty(messageEditText.getTextToUse())) return false;
-                if (groupedMessages != null && (!groupedMessages.hasCaption || groupedMessages.isDocuments)) return false;
-                if (messageObject != null && messageObject.type != MessageObject.TYPE_PHOTO && messageObject.type != MessageObject.TYPE_VIDEO && messageObject.type != MessageObject.TYPE_GIF) return false;
+                if (groupedMessages != null && (!groupedMessages.hasCaption || groupedMessages.isDocuments))
+                    return false;
+                if (messageObject != null && messageObject.type != MessageObject.TYPE_PHOTO && messageObject.type != MessageObject.TYPE_VIDEO && messageObject.type != MessageObject.TYPE_GIF)
+                    return false;
 
                 MessageSendPreview sendPreview = new MessageSendPreview(getContext(), resourcesProvider);
                 sendPreview.allowRelayout = true;
@@ -9812,32 +10055,32 @@ public class ChatActivityEnterView extends FrameLayout implements
         final TLRPC.UserFull myUserInfo = MessagesController.getInstance(currentAccount).getUserFull(UserConfig.getInstance(currentAccount).getClientUserId());
         final TLRPC.User user = getParentFragment() == null ? null : getParentFragment().getCurrentUser();
         final boolean visible =
-            !MessagesController.getInstance(currentAccount).premiumPurchaseBlocked() &&
-            getParentFragment() != null && user != null &&
-            !BuildVars.IS_BILLING_UNAVAILABLE &&
-            (!UserObject.isUserSelf(user) || myUserInfo != null && myUserInfo.display_gifts_button) &&
-            !UserObject.isBot(user) &&
-            !MessagesController.isSupportUser(user) &&
-            userInfo != null &&
-            (
-                (
-                    !user.premium &&
-                    MessagesController.getInstance(currentAccount).giftAttachMenuIcon &&
-                    MessagesController.getInstance(currentAccount).giftTextFieldIcon &&
-                    MessagesController.getInstance(currentAccount).getMainSettings().getBoolean("show_gift_for_" + parentFragment.getDialogId(), true)
-                ) || (
-                    BirthdayController.isToday(userInfo.birthday) &&
-                    MessagesController.getInstance(currentAccount).getMainSettings().getBoolean(Calendar.getInstance().get(Calendar.YEAR) + "show_gift_for_" + parentFragment.getDialogId(), true)
-                ) ||
-                (userInfo.display_gifts_button || myUserInfo != null && myUserInfo.display_gifts_button) && !(
-                    userInfo.disallowed_stargifts != null &&
-                    userInfo.disallowed_stargifts.disallow_premium_gifts &&
-                    userInfo.disallowed_stargifts.disallow_limited_stargifts &&
-                    userInfo.disallowed_stargifts.disallow_unlimited_stargifts &&
-                    userInfo.disallowed_stargifts.disallow_unique_stargifts
-                )
-            ) &&
-            parentFragment != null && parentFragment.getChatMode() == 0;
+                !MessagesController.getInstance(currentAccount).premiumPurchaseBlocked() &&
+                        getParentFragment() != null && user != null &&
+                        !BuildVars.IS_BILLING_UNAVAILABLE &&
+                        (!UserObject.isUserSelf(user) || myUserInfo != null && myUserInfo.display_gifts_button) &&
+                        !UserObject.isBot(user) &&
+                        !MessagesController.isSupportUser(user) &&
+                        userInfo != null &&
+                        (
+                                (
+                                        !user.premium &&
+                                                MessagesController.getInstance(currentAccount).giftAttachMenuIcon &&
+                                                MessagesController.getInstance(currentAccount).giftTextFieldIcon &&
+                                                MessagesController.getInstance(currentAccount).getMainSettings().getBoolean("show_gift_for_" + parentFragment.getDialogId(), true)
+                                ) || (
+                                        BirthdayController.isToday(userInfo.birthday) &&
+                                                MessagesController.getInstance(currentAccount).getMainSettings().getBoolean(Calendar.getInstance().get(Calendar.YEAR) + "show_gift_for_" + parentFragment.getDialogId(), true)
+                                ) ||
+                                        (userInfo.display_gifts_button || myUserInfo != null && myUserInfo.display_gifts_button) && !(
+                                                userInfo.disallowed_stargifts != null &&
+                                                        userInfo.disallowed_stargifts.disallow_premium_gifts &&
+                                                        userInfo.disallowed_stargifts.disallow_limited_stargifts &&
+                                                        userInfo.disallowed_stargifts.disallow_unlimited_stargifts &&
+                                                        userInfo.disallowed_stargifts.disallow_unique_stargifts
+                                        )
+                        ) &&
+                        parentFragment != null && parentFragment.getChatMode() == 0;
 
         if (!visible && birthdayHint != null) {
             birthdayHint.hide();
@@ -9863,9 +10106,9 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     private void checkBirthdayHint() {
         if (
-            birthdayHint == null && giftButton != null && giftButton.getRight() != 0 &&
-            parentFragment != null && BirthdayController.isToday(parentFragment.getCurrentUserInfo()) &&
-            MessagesController.getInstance(currentAccount).getMainSettings().getBoolean(Calendar.getInstance().get(Calendar.YEAR) + "bdayhint_" + parentFragment.getDialogId(), true)
+                birthdayHint == null && giftButton != null && giftButton.getRight() != 0 &&
+                        parentFragment != null && BirthdayController.isToday(parentFragment.getCurrentUserInfo()) &&
+                        MessagesController.getInstance(currentAccount).getMainSettings().getBoolean(Calendar.getInstance().get(Calendar.YEAR) + "bdayhint_" + parentFragment.getDialogId(), true)
         ) {
             MessagesController.getInstance(currentAccount).getMainSettings().edit().putBoolean(Calendar.getInstance().get(Calendar.YEAR) + "bdayhint_" + parentFragment.getDialogId(), false).apply();
 
@@ -10034,8 +10277,8 @@ public class ChatActivityEnterView extends FrameLayout implements
             defPeer = delegate.getSendAsPeers().peers.get(0).peer;
         }
         boolean isVisible = !forceHide && defPeer != null && (delegate.getSendAsPeers() == null || delegate.getSendAsPeers().peers.size() > 1) &&
-            !isEditingMessage() && !isRecordingAudioVideo() && (recordedAudioPanel == null || recordedAudioPanel.getVisibility() != View.VISIBLE) &&
-            (isLiveComment || (!ChatObject.isChannelAndNotMegaGroup(chat) || ChatObject.canSendAsPeers(chat)) && !ChatObject.isMonoForum(chat));
+                !isEditingMessage() && !isRecordingAudioVideo() && (recordedAudioPanel == null || recordedAudioPanel.getVisibility() != View.VISIBLE) &&
+                (isLiveComment || (!ChatObject.isChannelAndNotMegaGroup(chat) || ChatObject.canSendAsPeers(chat)) && !ChatObject.isMonoForum(chat));
         if (isVisible) {
             createSenderSelectView();
         }
@@ -10333,7 +10576,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             if (botButtonsMessageObject != replyingMessageObject) {
                 if (messageObject != null && (
                         botReplyMarkup.single_use && preferences.getInt("answered_" + getTopicKeyString(), 0) == messageObject.getId() ||
-                        !botReplyMarkup.is_persistent && preferences.getInt("closed_botkeyboard_" + getTopicKeyString(), 0) == messageObject.getId()
+                                !botReplyMarkup.is_persistent && preferences.getInt("closed_botkeyboard_" + getTopicKeyString(), 0) == messageObject.getId()
                 )) {
                     showPopup = false;
                 }
@@ -10417,10 +10660,10 @@ public class ChatActivityEnterView extends FrameLayout implements
                     }
 
 //                    if (AndroidUtilities.isTablet() || true) {
-                        BotWebViewSheet webViewSheet = new BotWebViewSheet(getContext(), resourcesProvider);
-                        webViewSheet.setParentActivity(parentActivity);
-                        webViewSheet.requestWebView(parentFragment, props);
-                        webViewSheet.show();
+                    BotWebViewSheet webViewSheet = new BotWebViewSheet(getContext(), resourcesProvider);
+                    webViewSheet.setParentActivity(parentActivity);
+                    webViewSheet.requestWebView(parentFragment, props);
+                    webViewSheet.show();
 //                    } else {
 //                        BotWebViewAttachedSheet webViewSheet = parentFragment.createBotViewer();
 //                        webViewSheet.setDefaultFullsize(false);
@@ -10692,7 +10935,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 }
             }
 
-            public void onCustomEmojiSelected(long documentId, TLRPC.Document document,  String emoticon, boolean isRecent) {
+            public void onCustomEmojiSelected(long documentId, TLRPC.Document document, String emoticon, boolean isRecent) {
                 AndroidUtilities.runOnUIThread(() -> {
                     if (messageEditText == null) {
                         return;
@@ -11313,8 +11556,8 @@ public class ChatActivityEnterView extends FrameLayout implements
                             panelAnimation = new AnimatorSet();
                             if (windowInsetsInAppController != null) {
                                 panelAnimation.playTogether(
-                                    ObjectAnimator.ofFloat(emojiView.getMeasuredHeight()),
-                                    ObjectAnimator.ofFloat(0, 1));
+                                        ObjectAnimator.ofFloat(emojiView.getMeasuredHeight()),
+                                        ObjectAnimator.ofFloat(0, 1));
                             } else {
                                 panelAnimation.playTogether(ObjectAnimator.ofFloat(emojiView, View.TRANSLATION_Y, emojiView.getMeasuredHeight()));
                             }
@@ -12189,6 +12432,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     public void setStickersExpanded(boolean expanded, boolean animated, boolean byDrag) {
         setStickersExpanded(expanded, animated, byDrag, true);
     }
+
     public void setStickersExpanded(boolean expanded, boolean animated, boolean byDrag, boolean stopAllHeavy) {
         if (adjustPanLayoutHelper != null && adjustPanLayoutHelper.animationInProgress() || waitingForKeyboardOpenAfterAnimation) {
             return;
@@ -13334,9 +13578,11 @@ public class ChatActivityEnterView extends FrameLayout implements
         }
 
         private int circleSize = -1;
+
         public void setCircleSize(int size) {
             this.circleSize = size;
         }
+
         public int getCircleSize() {
             if (circleSize >= 0)
                 return circleSize;
@@ -13344,15 +13590,18 @@ public class ChatActivityEnterView extends FrameLayout implements
         }
 
         private float circlePadX, circlePadY;
+
         public void setCirclePadding(float x, float y) {
             circlePadX = x;
             circlePadY = y;
         }
 
         private final ColoredImageSpan[] spans = new ColoredImageSpan[1];
+
         public void setStarsPrice(long price, int count) {
             setStarsPrice(price, count, true);
         }
+
         public void setStarsPrice(long price, int count, boolean animated) {
             if (starsPrice == price && messagesCount == count) return;
             starsPrice = price;
@@ -13426,6 +13675,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         private float countBounceScale = 1f;
 
         private final AnimatedFloat appear = new AnimatedFloat(this, 0, 320, CubicBezierInterpolator.EASE_OUT_QUINT);
+
         public void appear() {
             appear.force(0);
             invalidate();
@@ -13663,6 +13913,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         }
 
         private ValueAnimator bounceCountAnimator;
+
         public void bounceCount() {
             if (bounceCountAnimator != null) {
                 bounceCountAnimator.cancel();
@@ -13701,10 +13952,11 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private final Paint gradientPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final LinearGradient clipGradient = new LinearGradient(0, 0, 0, 16, new int[] { 0xffffffff, 0x00ffffff }, new float[] { 0, 1 }, Shader.TileMode.CLAMP);
+    private final LinearGradient clipGradient = new LinearGradient(0, 0, 0, 16, new int[]{0xffffffff, 0x00ffffff}, new float[]{0, 1}, Shader.TileMode.CLAMP);
     private final Matrix clipMatrix = new Matrix();
     private final AnimatedFloat topGradientAlpha = new AnimatedFloat(this, 0, 280, CubicBezierInterpolator.EASE_OUT_QUINT);
     private final AnimatedFloat bottomGradientAlpha = new AnimatedFloat(this, 0, 280, CubicBezierInterpolator.EASE_OUT_QUINT);
+
     {
         gradientPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
         gradientPaint.setShader(clipGradient);
@@ -13758,12 +14010,12 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     public TLRPC.TL_textWithEntities getTextWithEntities() {
         final TLRPC.TL_textWithEntities text = new TLRPC.TL_textWithEntities();
-        final CharSequence[] message = new CharSequence[]{ new SpannableStringBuilder(getEditText()) };
+        final CharSequence[] message = new CharSequence[]{new SpannableStringBuilder(getEditText())};
         text.entities = MediaDataController.getInstance(UserConfig.selectedAccount).getEntities(message, true);
         text.text = message[0].toString();
         return text;
     }
-    
+
     private WindowInsetsInAppController windowInsetsInAppController;
 
     public void setInAppInsetsController(WindowInsetsInAppController inAppInsetsController) {
@@ -13809,15 +14061,14 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
 
-
     private float calculateIslandTotalHeight(boolean target) {
         final float fieldHeight = target ?
-            animatorInputFieldHeight.getToFactor():
-            animatorInputFieldHeight.getFactor();
+                animatorInputFieldHeight.getToFactor() :
+                animatorInputFieldHeight.getFactor();
 
         final float topViewVisibility = target ?
-            (animatorTopViewVisibility.getValue() ? 1 : 0):
-            animatorTopViewVisibility.getFloatValue();
+                (animatorTopViewVisibility.getValue() ? 1 : 0) :
+                animatorTopViewVisibility.getFloatValue();
 
         return fieldHeight + (topView != null ? topView.getMeasuredHeight() : 0) * topViewVisibility;
     }
@@ -13838,8 +14089,8 @@ public class ChatActivityEnterView extends FrameLayout implements
 
     public float getIslandTotalHeight(boolean target) {
         return target ?
-            currentIslandTotalHeightTarget:
-            currentIslandTotalHeight;
+                currentIslandTotalHeightTarget :
+                currentIslandTotalHeight;
     }
 
     protected void onChangedIslandTotalHeight(float newTotalHeight) {
@@ -13847,6 +14098,7 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     private boolean isLiveComment;
+
     public void setLiveComment(boolean isLiveComment, boolean isAdmin) {
         if (this.isLiveComment == isLiveComment) return;
         this.isLiveComment = isLiveComment;
