@@ -223,7 +223,7 @@ public class ChatActivityEnterView extends FrameLayout implements
         SuggestEmojiView.AnchorViewDelegate,
         FactorAnimator.Target {
 
-    private static final String DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
+    private static final String DEEPSEEK_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
 
     private int commonInputType;
     private boolean stickersEnabled;
@@ -3718,7 +3718,7 @@ public class ChatActivityEnterView extends FrameLayout implements
             connection.setRequestProperty("Authorization", "Bearer " + BuildVars.DEEPSEEK_API_KEY);
             connection.setDoOutput(true);
             JSONObject payload = new JSONObject();
-            payload.put("model", "deepseek-chat");
+            payload.put("model", "tngtech/deepseek-r1t2-chimera:free");
             JSONArray messages = new JSONArray();
             JSONObject systemMessage = new JSONObject();
             systemMessage.put("role", "system");
